@@ -16,6 +16,7 @@ import com.igot.cb.cios.entity.CiosContentEntity;
 import com.igot.cb.cios.repository.CiosRepository;
 import com.igot.cb.cios.service.CiosContentService;
 import com.igot.cb.contentpartner.service.ContentPartnerService;
+import com.igot.cb.contentpartner.service.ContentPartnerServiceV2;
 import com.igot.cb.playlist.util.ProjectUtil;
 import com.igot.cb.pores.cache.CacheService;
 import com.igot.cb.pores.elasticsearch.dto.SearchCriteria;
@@ -75,6 +76,8 @@ public class CiosContentServiceImpl implements CiosContentService {
     private final RestTemplate restTemplate;
 
     private final ContentPartnerService contentPartnerService;
+
+    private final ContentPartnerServiceV2 contentPartnerServiceV2;
 
     public String generateId() {
         long env = environmentId / 10000000;
@@ -360,7 +363,7 @@ public class CiosContentServiceImpl implements CiosContentService {
             contentPartnerResponseData.put(Constants.DRAFT_COURSES_COUNT, draftCount);
             contentPartnerResponseData.put(Constants.LIVE_COURSES_COUNT, liveCount);
             JsonNode contentPartnerRequestData = objectMapper.convertValue(contentPartnerResponse, JsonNode.class);
-            contentPartnerService.createOrUpdate(contentPartnerRequestData);
+            contentPartnerServiceV2.createOrUpdate(contentPartnerRequestData);
         } else {
             log.error("No data found in the response.");
         }
