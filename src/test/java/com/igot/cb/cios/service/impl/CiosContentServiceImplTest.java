@@ -13,6 +13,7 @@ import com.igot.cb.cios.repository.CiosRepository;
 import com.igot.cb.cios.util.CiosRequestPayloadValidation;
 import com.igot.cb.contentpartner.repository.ContentPartnerRepository;
 import com.igot.cb.contentpartner.service.ContentPartnerService;
+import com.igot.cb.contentpartner.service.ContentPartnerServiceV2;
 import com.igot.cb.pores.cache.CacheService;
 import com.igot.cb.pores.elasticsearch.dto.SearchCriteria;
 import com.igot.cb.pores.elasticsearch.dto.SearchResult;
@@ -99,6 +100,9 @@ class CiosContentServiceImplTest {
 
     @Mock
     private ContentPartnerService contentPartnerService;
+
+    @Mock
+    private ContentPartnerServiceV2 contentPartnerServiceV2;
 
     @Mock
     private RestTemplate restTemplate;
@@ -1324,7 +1328,8 @@ class CiosContentServiceImplTest {
                 cbServerProperties,
                 mock(CacheService.class),
                 mockRestTemplate,
-                contentPartnerService
+                contentPartnerService,
+                contentPartnerServiceV2
         );
 
         ResponseEntity<JsonNode> mockResponse = mock(ResponseEntity.class);
@@ -1494,11 +1499,13 @@ class CiosContentServiceImplTest {
         ApiResponse apiResp = new ApiResponse();
         apiResp.setResult(contentPartnerData);
         when(contentPartnerService.getContentDetailsByPartnerCode(any())).thenReturn(apiResp);
-        when(contentPartnerService.createOrUpdate(any())).thenReturn(apiResp);
+        when(contentPartnerServiceV2.createOrUpdate(any())).thenReturn(apiResp);
 
         ApiResponse response = ciosContentService.onboardContent(data);
         assertEquals(HttpStatus.OK, response.getResponseCode());
         assertEquals(Constants.SUCCESS, response.getParams().getStatus());
+        verify(contentPartnerServiceV2).createOrUpdate(any());
+        verify(contentPartnerService, never()).createOrUpdate(any());
     }
 
     @Test
