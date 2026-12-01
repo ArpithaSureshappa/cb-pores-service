@@ -278,15 +278,16 @@ public class ContentPartnerServiceImplV2 implements ContentPartnerServiceV2 {
 
     /**
      * Called only when the request's protocol is LTI. Completes the request's ltiConfiguration with the server-managed
-     * values: version, issuer and client id from application configuration, and the deployment id from the partner's
-     * own partnerCode. The request may carry those four fields, but only unchanged (see
+     * values: version and issuer from application configuration, and the deployment id from the partner's own
+     * partnerCode. The request may carry those three fields, but only unchanged (see
      * {@link #changedImmutableLtiFields}); they are never taken from the request, and a value that differs is rejected.
+     * The clientId is not managed here: the user enters it, the update schema requires it for LTI, and it is stored as
+     * sent.
      *
      * @param incoming the incoming partner data (modified in place when LTI)
      * @param existing the stored partner data, or null
      * @return an error message when an LTI request has no configuration at all, when no partnerCode is available for
-     * the deployment id, or when the request tries to change clientId, ltiVersion, toolIssuer or deploymentId;
-     * otherwise null
+     * the deployment id, or when the request tries to change ltiVersion, toolIssuer or deploymentId; otherwise null
      * @throws IllegalStateException when the server-managed LTI values are not configured
      */
     private String applyLtiConfiguration(JsonNode incoming, JsonNode existing) {
@@ -299,7 +300,6 @@ public class ContentPartnerServiceImplV2 implements ContentPartnerServiceV2 {
         Map<String, String> managedValues = new LinkedHashMap<>();
         managedValues.put(Constants.LTI_VERSION, requiredLtiSetting(cbServerProperties.getLtiVersion(), "lti.version"));
         managedValues.put(Constants.LTI_TOOL_ISSUER, requiredLtiSetting(cbServerProperties.getLtiToolIssuer(), "lti.tool.issuer"));
-        managedValues.put(Constants.LTI_CLIENT_ID, requiredLtiSetting(cbServerProperties.getLtiClientId(), "lti.client.id"));
         String partnerCode = trustedPartnerCode(incoming, existing);
         if (partnerCode == null) {
             return Constants.ERR_LTI_DEPLOYMENT_ID_UNAVAILABLE;
@@ -314,7 +314,7 @@ public class ContentPartnerServiceImplV2 implements ContentPartnerServiceV2 {
     }
 
     /**
-     * The four server-managed LTI fields may be echoed back by the client but not changed. A supplied value is
+     * The three server-managed LTI fields may be echoed back by the client but not changed. A supplied value is
      * accepted when it equals the value already stored for this partner or the value the server manages (the
      * configured value, or the partnerCode for deploymentId); anything else is a change. A missing or null field
      * imposes no restriction (same rule as {@link #isPartnerCodeChanged}); the comparison is exact (case-sensitive,

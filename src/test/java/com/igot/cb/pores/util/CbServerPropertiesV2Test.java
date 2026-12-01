@@ -45,14 +45,12 @@ class CbServerPropertiesV2Test {
         properties.setContentPartnerV2CreateValidationSchemaPath("/create-schema.json");
         properties.setLtiVersion("1.3");
         properties.setLtiToolIssuer("https://issuer.example.com");
-        properties.setLtiClientId("client");
         properties.setContentPartnerSearchCacheKey("cache-key");
 
         assertEquals("/schema.json", properties.getContentPartnerV2ValidationSchemaPath());
         assertEquals("/create-schema.json", properties.getContentPartnerV2CreateValidationSchemaPath());
         assertEquals("1.3", properties.getLtiVersion());
         assertEquals("https://issuer.example.com", properties.getLtiToolIssuer());
-        assertEquals("client", properties.getLtiClientId());
         assertEquals("cache-key", properties.getContentPartnerSearchCacheKey());
     }
 
@@ -62,7 +60,6 @@ class CbServerPropertiesV2Test {
 
         assertEquals("1.3", resolve("ltiVersion", empty));
         assertEquals("", resolve("ltiToolIssuer", empty));
-        assertEquals("", resolve("ltiClientId", empty));
         assertEquals(Constants.JWT_SECRET_KEY, resolve("contentPartnerSearchCacheKey", empty));
     }
 
@@ -73,14 +70,12 @@ class CbServerPropertiesV2Test {
                 .withProperty("content.partner.v2.create.validation.schema.path", "/custom-create.json")
                 .withProperty("lti.version", "1.4")
                 .withProperty("lti.tool.issuer", "https://issuer.example.com")
-                .withProperty("lti.client.id", "client-1")
                 .withProperty("content.partner.search.cache.key", "other-key");
 
         assertEquals("/custom.json", resolve("contentPartnerV2ValidationSchemaPath", environment));
         assertEquals("/custom-create.json", resolve("contentPartnerV2CreateValidationSchemaPath", environment));
         assertEquals("1.4", resolve("ltiVersion", environment));
         assertEquals("https://issuer.example.com", resolve("ltiToolIssuer", environment));
-        assertEquals("client-1", resolve("ltiClientId", environment));
         assertEquals("other-key", resolve("contentPartnerSearchCacheKey", environment));
     }
 
@@ -118,12 +113,19 @@ class CbServerPropertiesV2Test {
     }
 
     @Test
+    void clientIdIsEnteredByTheUserAndNotConfigured() throws IOException {
+        assertThrows(NoSuchFieldException.class, () -> CbServerProperties.class.getDeclaredField("ltiClientId"));
+        assertThrows(NoSuchMethodException.class, () -> CbServerProperties.class.getMethod("getLtiClientId"));
+        assertNull(applicationProperties().getProperty("lti.client.id"));
+    }
+
+    @Test
     void remainingLtiPropertiesAreStillShippedInApplicationProperties() throws IOException {
         Properties properties = applicationProperties();
 
         assertEquals("1.3", properties.getProperty("lti.version"));
         assertNotNull(properties.getProperty("lti.tool.issuer"));
-        assertNotNull(properties.getProperty("lti.client.id"));
+        assertNull(properties.getProperty("lti.client.id"));
     }
 
     @Test

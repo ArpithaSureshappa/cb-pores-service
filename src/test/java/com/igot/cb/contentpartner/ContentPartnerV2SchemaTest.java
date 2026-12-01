@@ -46,10 +46,12 @@ class ContentPartnerV2SchemaTest {
     }
 
     /**
-     * Request contract: only the endpoint URLs are supplied; the four other fields are server-managed.
+     * Request contract: the endpoint URLs and the client id the user enters are supplied; the other three fields
+     * (version, issuer, deployment id) are server-managed.
      */
     private ObjectNode validLti() {
         ObjectNode lti = mapper.createObjectNode();
+        lti.put("clientId", "tool-client-1");
         lti.put("toolPublicJwksUrl", "https://provider.example.com/.well-known/jwks.json");
         lti.put("oidcLoginInitiationUrl", "https://provider.example.com/login");
         lti.put("redirectLaunchUrl", "https://provider.example.com/launch");
@@ -156,7 +158,7 @@ class ContentPartnerV2SchemaTest {
     @Test
     void serverManagedFieldsAreNotRequiredInTheRequest() {
         ObjectNode lti = validLti();
-        assertFalse(lti.has("ltiVersion") || lti.has("toolIssuer") || lti.has("clientId") || lti.has("deploymentId"));
+        assertFalse(lti.has("ltiVersion") || lti.has("toolIssuer") || lti.has("deploymentId"));
         ObjectNode payload = ltiPartner(lti);
         assertDoesNotThrow(() -> validation.validatePayload(V2_SCHEMA, payload));
     }
@@ -166,7 +168,7 @@ class ContentPartnerV2SchemaTest {
      * compare them (it rejects any change with its own 400).
      */
     @ParameterizedTest
-    @ValueSource(strings = {"ltiVersion", "toolIssuer", "clientId", "deploymentId"})
+    @ValueSource(strings = {"ltiVersion", "toolIssuer", "deploymentId"})
     void serverManagedFieldsAreAcceptedWhenSentAsStrings(String field) {
         ObjectNode lti = validLti();
         lti.put(field, "value");
@@ -175,7 +177,7 @@ class ContentPartnerV2SchemaTest {
     }
 
     @Test
-    void allFourServerManagedFieldsTogetherAreAccepted() {
+    void allLtiFieldsTogetherAreAccepted() {
         ObjectNode lti = validLti();
         lti.put("clientId", "portal");
         lti.put("ltiVersion", "1.3");
@@ -188,7 +190,7 @@ class ContentPartnerV2SchemaTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"ltiVersion", "toolIssuer", "clientId", "deploymentId"})
+    @ValueSource(strings = {"ltiVersion", "toolIssuer", "deploymentId"})
     void serverManagedFieldsMustBeStrings(String field) {
         ObjectNode lti = validLti();
         lti.put(field, true);
@@ -198,11 +200,57 @@ class ContentPartnerV2SchemaTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"toolPublicJwksUrl", "oidcLoginInitiationUrl", "redirectLaunchUrl"})
+    @ValueSource(strings = {"toolPublicJwksUrl", "oidcLoginInitiationUrl", "redirectLaunchUrl", "clientId"})
     void missingRequiredLtiFieldIsRejected(String field) {
         ObjectNode lti = validLti();
         lti.remove(field);
         assertRejected(ltiPartner(lti));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"portal", "tool-client-1", "a", "https://tool.example.com/client", "Client_ID.42"})
+    void clientIdWithoutSpacesIsAccepted(String clientId) {
+        ObjectNode lti = validLti();
+        lti.put("clientId", clientId);
+        ObjectNode payload = ltiPartner(lti);
+        assertDoesNotThrow(() -> validation.validatePayload(V2_SCHEMA, payload));
+    }
+
+    @Test
+    void clientIdOfTheMaximumLengthIsAccepted() {
+        ObjectNode lti = validLti();
+        lti.put("clientId", "c".repeat(255));
+        ObjectNode payload = ltiPartner(lti);
+        assertDoesNotThrow(() -> validation.validatePayload(V2_SCHEMA, payload));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " ", "   ", "my client", " client", "client ", "a\tb", "line\nbreak"})
+    void blankOrSpacedClientIdIsRejected(String clientId) {
+        ObjectNode lti = validLti();
+        lti.put("clientId", clientId);
+        assertRejected(ltiPartner(lti));
+    }
+
+    @Test
+    void tooLongClientIdIsRejected() {
+        ObjectNode lti = validLti();
+        lti.put("clientId", "c".repeat(256));
+        assertRejected(ltiPartner(lti));
+    }
+
+    @Test
+    void nullClientIdIsRejected() {
+        ObjectNode lti = validLti();
+        lti.putNull("clientId");
+        assertRejected(ltiPartner(lti));
+    }
+
+    @Test
+    void clientIdIsNotRequiredWhenTheProtocolIsNotLti() {
+        ObjectNode payload = basePartner();
+        payload.put("protocol", "SAML");
+        assertDoesNotThrow(() -> validation.validatePayload(V2_SCHEMA, payload));
     }
 
     @ParameterizedTest

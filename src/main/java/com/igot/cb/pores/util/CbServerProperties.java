@@ -91,9 +91,6 @@ public class CbServerProperties {
   @Value("${lti.tool.issuer:}")
   private String ltiToolIssuer;
 
-  @Value("${lti.client.id:}")
-  private String ltiClientId;
-
   @Value("${content.partner.search.cache.key:demand_search_result}")
   private String contentPartnerSearchCacheKey;
 
