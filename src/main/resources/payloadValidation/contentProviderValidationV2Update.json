@@ -273,7 +273,10 @@
                 "type": "string"
               },
               "clientId": {
-                "type": "string"
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255,
+                "pattern": "^\\S+$"
               },
               "ltiVersion": {
                 "type": "string"
@@ -288,7 +291,8 @@
             "required": [
               "toolPublicJwksUrl",
               "oidcLoginInitiationUrl",
-              "redirectLaunchUrl"
+              "redirectLaunchUrl",
+              "clientId"
             ],
             "additionalProperties": false
           }

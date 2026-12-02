@@ -39,7 +39,8 @@ class ContentPartnerServiceImplV2Test {
     private static final String ES_PATH = "/EsFieldsmapping/cpEsRequiredFieldsJsonFilePath.json";
     private static final String LTI_VERSION = "1.3";
     private static final String LTI_ISSUER = "https://tool.example.com";
-    private static final String LTI_CLIENT_ID = "server-client-id";
+    /** The client id the user types in; it is stored as sent. */
+    private static final String USER_CLIENT_ID = "tool-client-id";
     /** The partner code carried by storedLegacyData(); the LTI deploymentId must equal it. */
     private static final String STORED_PARTNER_CODE = "IGOT-OLD-ABCDE";
 
@@ -73,7 +74,6 @@ class ContentPartnerServiceImplV2Test {
         lenient().when(cbServerProperties.getContentPartnerSearchCacheKey()).thenReturn(Constants.JWT_SECRET_KEY);
         lenient().when(cbServerProperties.getLtiVersion()).thenReturn(LTI_VERSION);
         lenient().when(cbServerProperties.getLtiToolIssuer()).thenReturn(LTI_ISSUER);
-        lenient().when(cbServerProperties.getLtiClientId()).thenReturn(LTI_CLIENT_ID);
         lenient().when(cbServerProperties.getPartnerCodeChar()).thenReturn("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
         lenient().when(cbServerProperties.getPartnerCodeMaxAttempts()).thenReturn(20);
         lenient().when(cbServerProperties.getPartnerCodeLength()).thenReturn(5);
@@ -87,10 +87,11 @@ class ContentPartnerServiceImplV2Test {
     // ---------- helpers ----------
 
     /**
-     * What a client sends: only the endpoint URLs.
+     * What a client sends: the endpoint URLs and the client id the user entered.
      */
     private ObjectNode ltiConfig() {
         ObjectNode lti = mapper.createObjectNode();
+        lti.put("clientId", USER_CLIENT_ID);
         lti.put("toolPublicJwksUrl", "https://provider.example.com/.well-known/jwks.json");
         lti.put("oidcLoginInitiationUrl", "https://provider.example.com/login");
         lti.put("redirectLaunchUrl", "https://provider.example.com/launch");
@@ -99,14 +100,13 @@ class ContentPartnerServiceImplV2Test {
     }
 
     /**
-     * What must be stored: the request URLs plus the four server-managed values (the deploymentId is the stored
-     * partner code, the other three come from configuration).
+     * What must be stored: the request (URLs and client id) plus the three server-managed values (the deploymentId is
+     * the stored partner code, the version and issuer come from configuration).
      */
     private ObjectNode completedLtiConfig() {
         ObjectNode lti = ltiConfig();
         lti.put("ltiVersion", LTI_VERSION);
         lti.put("toolIssuer", LTI_ISSUER);
-        lti.put("clientId", LTI_CLIENT_ID);
         lti.put("deploymentId", STORED_PARTNER_CODE);
         return lti;
     }
@@ -285,7 +285,7 @@ class ContentPartnerServiceImplV2Test {
         JsonNode saved = captureSaved().getData().path(Constants.LTI_CONFIGURATION);
         assertEquals("https://provider.example.com/new-launch", saved.path("redirectLaunchUrl").asText());
         assertFalse(saved.has("deepLinkingUrl"));
-        assertEquals(LTI_CLIENT_ID, saved.path("clientId").asText());
+        assertEquals(USER_CLIENT_ID, saved.path("clientId").asText());
     }
 
     @Test
@@ -364,7 +364,6 @@ class ContentPartnerServiceImplV2Test {
 
         assertFalse(captureSaved().getData().has(Constants.LTI_CONFIGURATION));
         verify(payloadValidation, times(1)).validatePayload(eq(V2_CREATE_SCHEMA), any(JsonNode.class));
-        verify(cbServerProperties, never()).getLtiClientId();
     }
 
     @Test
@@ -380,7 +379,7 @@ class ContentPartnerServiceImplV2Test {
         ApiResponse response = update(storedPartner(storedLegacyData()), data);
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
-        assertEquals("toolIssuer, clientId, deploymentId cannot be modified", response.getParams().getErrMsg());
+        assertEquals("toolIssuer, deploymentId cannot be modified", response.getParams().getErrMsg());
         verify(entityRepository, never()).save(any());
     }
 
@@ -410,7 +409,7 @@ class ContentPartnerServiceImplV2Test {
 
     @Test
     void update_missingServerConfigurationFailsWithoutPersisting() {
-        when(cbServerProperties.getLtiClientId()).thenReturn(" ");
+        when(cbServerProperties.getLtiVersion()).thenReturn(" ");
         ObjectNode data = createRequest("Partner");
         data.put(Constants.PROTOCOL, "LTI");
         data.set(Constants.LTI_CONFIGURATION, ltiConfig());
@@ -418,7 +417,7 @@ class ContentPartnerServiceImplV2Test {
         ApiResponse response = update(storedPartner(storedLegacyData()), data);
 
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getResponseCode());
-        assertEquals("LTI server configuration is missing: lti.client.id", response.getParams().getErrMsg());
+        assertEquals("LTI server configuration is missing: lti.version", response.getParams().getErrMsg());
         verify(entityRepository, never()).save(any());
     }
 
@@ -457,7 +456,6 @@ class ContentPartnerServiceImplV2Test {
         assertEquals(HttpStatus.OK, response.getResponseCode());
         verify(cbServerProperties, never()).getLtiVersion();
         verify(cbServerProperties, never()).getLtiToolIssuer();
-        verify(cbServerProperties, never()).getLtiClientId();
     }
 
     // ---------- end to end with the real V2 schema ----------
@@ -542,7 +540,7 @@ class ContentPartnerServiceImplV2Test {
     }
 
     @Test
-    void realSchema_updateChangingClientIdIsRejectedWithTheFieldName() {
+    void realSchema_updateChangingClientIdIsAcceptedAndStored() {
         ObjectNode data = realSchemaRequest("Partner");
         data.put(Constants.PROTOCOL, "LTI");
         ObjectNode lti = completedLtiConfig();
@@ -552,8 +550,22 @@ class ContentPartnerServiceImplV2Test {
 
         ApiResponse response = serviceWithRealSchemaValidation().createOrUpdate(updateRequest(data));
 
+        assertEquals(HttpStatus.OK, response.getResponseCode());
+        assertEquals("modified-client", captureSaved().getData().path(Constants.LTI_CONFIGURATION).path("clientId").asText());
+    }
+
+    @Test
+    void realSchema_ltiUpdateWithoutClientIdIsRejectedWithTheFieldName() {
+        ObjectNode lti = ltiConfig();
+        lti.remove("clientId");
+        ObjectNode data = realSchemaRequest("Partner");
+        data.put(Constants.PROTOCOL, "LTI");
+        data.set(Constants.LTI_CONFIGURATION, lti);
+
+        ApiResponse response = serviceWithRealSchemaValidation().createOrUpdate(updateRequest(data));
+
         assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
-        assertEquals("clientId cannot be modified", response.getParams().getErrMsg());
+        assertTrue(response.getParams().getErrMsg().contains("$.ltiConfiguration.clientId: is missing"));
         verify(entityRepository, never()).save(any());
     }
 
@@ -596,7 +608,7 @@ class ContentPartnerServiceImplV2Test {
         JsonNode lti = captureSaved().getData().path(Constants.LTI_CONFIGURATION);
         assertEquals(LTI_VERSION, lti.path("ltiVersion").asText());
         assertEquals(LTI_ISSUER, lti.path("toolIssuer").asText());
-        assertEquals(LTI_CLIENT_ID, lti.path("clientId").asText());
+        assertEquals(USER_CLIENT_ID, lti.path("clientId").asText());
         assertEquals(STORED_PARTNER_CODE, lti.path("deploymentId").asText());
     }
 
@@ -617,7 +629,7 @@ class ContentPartnerServiceImplV2Test {
         assertEquals(code, lti.path("deploymentId").asText());
         assertEquals(LTI_VERSION, lti.path("ltiVersion").asText());
         assertEquals(LTI_ISSUER, lti.path("toolIssuer").asText());
-        assertEquals(LTI_CLIENT_ID, lti.path("clientId").asText());
+        assertEquals(USER_CLIENT_ID, lti.path("clientId").asText());
         assertEquals(code, captureSaved().getData().path(Constants.PARTNERCODE).asText());
     }
 
@@ -697,7 +709,7 @@ class ContentPartnerServiceImplV2Test {
         assertFalse(captureSaved().getData().has(Constants.LTI_CONFIGURATION));
     }
 
-    // ---------- immutable LTI fields: clientId, ltiVersion, toolIssuer, deploymentId ----------
+    // ---------- immutable LTI fields: ltiVersion, toolIssuer, deploymentId (clientId is user-editable) ----------
 
     private ObjectNode ltiUpdateWith(ObjectNode lti) {
         ObjectNode data = createRequest("Partner");
@@ -734,7 +746,7 @@ class ContentPartnerServiceImplV2Test {
         assertEquals(HttpStatus.OK, response.getResponseCode());
         JsonNode saved = captureSaved().getData();
         JsonNode savedLti = saved.path(Constants.LTI_CONFIGURATION);
-        assertEquals(LTI_CLIENT_ID, savedLti.path("clientId").asText());
+        assertEquals(USER_CLIENT_ID, savedLti.path("clientId").asText());
         assertEquals(LTI_VERSION, savedLti.path("ltiVersion").asText());
         assertEquals(LTI_ISSUER, savedLti.path("toolIssuer").asText());
         assertEquals(STORED_PARTNER_CODE, savedLti.path("deploymentId").asText());
@@ -749,11 +761,16 @@ class ContentPartnerServiceImplV2Test {
     }
 
     @Test
-    void update_differentClientIdIsRejected() {
+    void update_changedClientIdIsAcceptedAndStoredAsSent() {
         ObjectNode lti = completedLtiConfig();
         lti.put("clientId", "modified-client");
 
-        assertLtiUpdateRejected(lti, "clientId cannot be modified");
+        ApiResponse response = update(storedPartner(storedLtiData()), ltiUpdateWith(lti));
+
+        assertEquals(HttpStatus.OK, response.getResponseCode());
+        ObjectNode expected = completedLtiConfig();
+        expected.put("clientId", "modified-client");
+        assertEquals(expected, captureSaved().getData().path(Constants.LTI_CONFIGURATION));
     }
 
     @Test
@@ -783,33 +800,32 @@ class ContentPartnerServiceImplV2Test {
     @Test
     void update_everyDifferingImmutableFieldIsNamedInTheRejection() {
         ObjectNode lti = completedLtiConfig();
-        lti.put("clientId", "modified-client");
         lti.put("ltiVersion", "2.0");
         lti.put("toolIssuer", "https://other-issuer.example.com");
         lti.put("deploymentId", "IGOT-SOMEONE-ELSE");
 
-        assertLtiUpdateRejected(lti, "ltiVersion, toolIssuer, clientId, deploymentId cannot be modified");
+        assertLtiUpdateRejected(lti, "ltiVersion, toolIssuer, deploymentId cannot be modified");
     }
 
     @Test
     void update_onlyTheDifferingFieldsAreNamedWhenOthersMatch() {
         ObjectNode lti = completedLtiConfig();
-        lti.put("clientId", "modified-client");
+        lti.put("toolIssuer", "https://other-issuer.example.com");
         lti.put("deploymentId", "IGOT-SOMEONE-ELSE");
 
-        assertLtiUpdateRejected(lti, "clientId, deploymentId cannot be modified");
+        assertLtiUpdateRejected(lti, "toolIssuer, deploymentId cannot be modified");
     }
 
     @Test
     void update_immutableComparisonIsExact() {
-        for (String modified : new String[]{"Server-Client-Id", "server-client-id ", ""}) {
+        for (String modified : new String[]{STORED_PARTNER_CODE.toLowerCase(), STORED_PARTNER_CODE + " ", ""}) {
             ObjectNode lti = completedLtiConfig();
-            lti.put("clientId", modified);
+            lti.put("deploymentId", modified);
             ContentPartnerEntity entity = storedPartner(storedLtiData());
             ApiResponse response = update(entity, ltiUpdateWith(lti));
 
             assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode(), "'" + modified + "' must be rejected");
-            assertEquals("clientId cannot be modified", response.getParams().getErrMsg());
+            assertEquals("deploymentId cannot be modified", response.getParams().getErrMsg());
             verify(entityRepository, never()).save(any());
         }
     }
@@ -817,7 +833,6 @@ class ContentPartnerServiceImplV2Test {
     @Test
     void update_omittedOrNullImmutableValuesAreAcceptedAndFilledByTheServer() {
         ObjectNode lti = ltiConfig();
-        lti.putNull("clientId");
         lti.putNull("deploymentId");
 
         ApiResponse response = update(storedPartner(storedLtiData()), ltiUpdateWith(lti));
@@ -853,12 +868,12 @@ class ContentPartnerServiceImplV2Test {
     @Test
     void update_firstTimeLtiConfigurationCannotChooseTheManagedValues() {
         ObjectNode lti = ltiConfig();
-        lti.put("clientId", "attacker-client");
+        lti.put("toolIssuer", "https://attacker.example.com");
 
         ApiResponse response = update(storedPartner(storedLegacyData()), ltiUpdateWith(lti));
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
-        assertEquals("clientId cannot be modified", response.getParams().getErrMsg());
+        assertEquals("toolIssuer cannot be modified", response.getParams().getErrMsg());
         verify(entityRepository, never()).save(any());
     }
 
@@ -897,7 +912,6 @@ class ContentPartnerServiceImplV2Test {
         ApiResponse response = update(storedPartner(storedLegacyData()), data);
 
         assertEquals(HttpStatus.OK, response.getResponseCode());
-        verify(cbServerProperties, never()).getLtiClientId();
     }
 
     @Test
@@ -924,7 +938,6 @@ class ContentPartnerServiceImplV2Test {
 
         assertEquals(HttpStatus.OK, response.getResponseCode());
         assertEquals(0, captureSaved().getData().path(Constants.LTI_CONFIGURATION).size());
-        verify(cbServerProperties, never()).getLtiClientId();
     }
 
     @Test
