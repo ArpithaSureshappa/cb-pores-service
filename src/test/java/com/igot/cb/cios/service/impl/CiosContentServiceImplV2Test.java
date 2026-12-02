@@ -81,6 +81,10 @@ class CiosContentServiceImplV2Test {
         return request;
     }
 
+    private ApiResponse onboard(OnboardContentV2Request request) {
+        return service.onboardContent(List.of(request));
+    }
+
     private void partnerExists() throws Exception {
         when(contentPartnerService.getContentDetailsByPartnerCode(PARTNER_CODE)).thenReturn(partnerResponse());
     }
@@ -101,7 +105,7 @@ class CiosContentServiceImplV2Test {
     void draft_buildsTheContentFromTheSpecAndSavesItAsADraft() throws Exception {
         partnerExists();
 
-        ApiResponse response = service.onboardContent(request("draft"));
+        ApiResponse response = onboard(request("draft"));
 
         assertEquals(HttpStatus.OK, response.getResponseCode());
         assertEquals(Constants.SUCCESS, response.getParams().getStatus());
@@ -128,7 +132,7 @@ class CiosContentServiceImplV2Test {
     void missingMandatoryFields_areCompletedAndTheResponseDoesNotListThem() throws Exception {
         partnerExists();
 
-        ApiResponse response = service.onboardContent(request("draft"));
+        ApiResponse response = onboard(request("draft"));
 
         assertFalse(response.getResult().containsKey("defaultedFields"));
         JsonNode content = savedAsDraft().path("content");
@@ -145,7 +149,7 @@ class CiosContentServiceImplV2Test {
     void live_isPublishedWithThePartnerDataAndTheV1StyleMessageComesBack() throws Exception {
         partnerExists();
 
-        ApiResponse response = service.onboardContent(request("live"));
+        ApiResponse response = onboard(request("live"));
 
         assertEquals(HttpStatus.OK, response.getResponseCode());
         published();
@@ -163,23 +167,99 @@ class CiosContentServiceImplV2Test {
     }
 
     @Test
-    void publishRefusedWithAReason_isABadRequestWithThatReasonAndNoCountRefresh() throws Exception {
+    void publishRefused_isSkippedLikeV1_andIsNotCounted() throws Exception {
         partnerExists();
         doThrow(new CustomException(Constants.ERROR, "courseEnrolLimit is above the partner's overAllLimit of 5",
                 HttpStatus.BAD_REQUEST)).when(coursePublisher).publishAsLive(any(), any(), any());
 
-        ApiResponse response = service.onboardContent(request("live"));
+        ApiResponse response = onboard(request("live"));
+
+        assertEquals(HttpStatus.OK, response.getResponseCode());
+        assertEquals(String.format(Constants.COURSES_PUBLISHED_MESSAGE, 0, 1),
+                response.getResult().get(Constants.ONBOARD_RESULT_MESSAGE_KEY));
+        verifyNoInteractions(countUpdater);
+    }
+
+    @Test
+    void severalCourses_onlyThePublishedOnesAreCounted() throws Exception {
+        partnerExists();
+
+        ApiResponse response = service.onboardContent(List.of(request("live"), request("draft"), request("live")));
+
+        assertEquals(HttpStatus.OK, response.getResponseCode());
+        assertEquals(String.format(Constants.COURSES_PUBLISHED_MESSAGE, 2, 3),
+                response.getResult().get(Constants.ONBOARD_RESULT_MESSAGE_KEY));
+        verify(coursePublisher, times(2)).publishAsLive(any(), any(), any());
+        verify(coursePublisher, times(1)).saveAsDraft(any(), any());
+    }
+
+    @Test
+    void courseThatMayNotBePublished_isSkippedAndTheOthersAreStillProcessed() throws Exception {
+        partnerExists();
+        doNothing()
+                .doThrow(new CustomException(Constants.ERROR, "licence rule", HttpStatus.BAD_REQUEST))
+                .doNothing()
+                .when(coursePublisher).publishAsLive(any(), any(), any());
+
+        ApiResponse response = service.onboardContent(List.of(request("live"), request("live"), request("live")));
+
+        assertEquals(HttpStatus.OK, response.getResponseCode());
+        assertEquals(String.format(Constants.COURSES_PUBLISHED_MESSAGE, 2, 3),
+                response.getResult().get(Constants.ONBOARD_RESULT_MESSAGE_KEY));
+        verify(coursePublisher, times(3)).publishAsLive(any(), any(), any());
+    }
+
+    @Test
+    void countsAreRefreshedOncePerPartnerAfterTheWholeList() throws Exception {
+        partnerExists();
+        when(contentPartnerService.getContentDetailsByPartnerCode("IGOT-OTHER-ABCDE")).thenReturn(partnerResponse());
+        OnboardContentV2Request other = request("draft");
+        other.setPartnerCode("IGOT-OTHER-ABCDE");
+
+        service.onboardContent(List.of(request("draft"), request("live"), other, request("draft")));
+
+        verify(countUpdater, times(1)).updateCourseCounts(PARTNER_CODE);
+        verify(countUpdater, times(1)).updateCourseCounts("IGOT-OTHER-ABCDE");
+        verifyNoMoreInteractions(countUpdater);
+    }
+
+    @Test
+    void problemWithALaterCourse_stopsTheCallWithItsError_andTheEarlierCourseStaysSaved() throws Exception {
+        partnerExists();
+
+        ApiResponse response = service.onboardContent(List.of(request("draft"), request("published"), request("draft")));
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
-        assertEquals("courseEnrolLimit is above the partner's overAllLimit of 5", response.getParams().getErrMsg());
-        verifyNoInteractions(countUpdater);
+        assertEquals(Constants.STATUS_NOT_VALID, response.getParams().getErrMsg());
+        verify(coursePublisher, times(1)).saveAsDraft(any(), any());
+        verify(countUpdater, times(1)).updateCourseCounts(PARTNER_CODE);
+    }
+
+    @Test
+    void emptyOrMissingList_isABadRequestAndNothingIsRead() {
+        for (List<OnboardContentV2Request> requests : java.util.Arrays.asList(List.<OnboardContentV2Request>of(), null)) {
+            ApiResponse response = service.onboardContent(requests);
+
+            assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
+            assertEquals(Constants.ONBOARD_NO_COURSES, response.getParams().getErrMsg());
+        }
+        verifyNoInteractions(contentPartnerService, coursePublisher, countUpdater);
+    }
+
+    @Test
+    void emptyCourseInTheList_isABadRequestBeforeAnythingIsSaved() throws Exception {
+        ApiResponse response = service.onboardContent(java.util.Arrays.asList(request("draft"), null));
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
+        assertEquals(Constants.ONBOARD_EMPTY_COURSE, response.getParams().getErrMsg());
+        verifyNoInteractions(contentPartnerService, coursePublisher, countUpdater);
     }
 
     @Test
     void statusInAnyCase_isStoredInLowerCase() throws Exception {
         partnerExists();
 
-        service.onboardContent(request("  DRAFT "));
+        onboard(request("  DRAFT "));
 
         assertEquals("draft", savedAsDraft().path("content").path("status").asText());
     }
@@ -193,7 +273,7 @@ class CiosContentServiceImplV2Test {
         request.setRequiredKarmaPoints(10);
         request.setTags(List.of("A", "b"));
 
-        service.onboardContent(request);
+        onboard(request);
 
         JsonNode content = savedAsDraft().path("content");
         assertEquals("free", content.path("courseType").asText());
@@ -210,7 +290,7 @@ class CiosContentServiceImplV2Test {
         request.setContentPartner(mapper.readTree(
                 "{\"id\":\"" + PARTNER_ID + "\",\"partnerCode\":\"LEGACY CODE\",\"isActive\":true}"));
 
-        service.onboardContent(request);
+        onboard(request);
 
         JsonNode partner = savedAsDraft().path("content").path("contentPartner");
         assertEquals("LEGACY CODE", partner.path("partnerCode").asText());
@@ -224,7 +304,7 @@ class CiosContentServiceImplV2Test {
         OnboardContentV2Request request = request("draft");
         request.setContentPartner(mapper.readTree("{\"id\":\"" + PARTNER_ID + "\"}"));
 
-        ApiResponse response = service.onboardContent(request);
+        ApiResponse response = onboard(request);
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
         assertEquals(Constants.CONTENT_PARTNER_INCOMPLETE, response.getParams().getErrMsg());
@@ -237,7 +317,7 @@ class CiosContentServiceImplV2Test {
         OnboardContentV2Request request = request("live");
         request.setContentPartner(mapper.readTree("{\"id\":\"someone-else\",\"partnerCode\":\"X\"}"));
 
-        ApiResponse response = service.onboardContent(request);
+        ApiResponse response = onboard(request);
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
         assertEquals(Constants.CONTENT_PARTNER_MISMATCH + PARTNER_CODE, response.getParams().getErrMsg());
@@ -253,7 +333,7 @@ class CiosContentServiceImplV2Test {
             request.setRequiredKarmaPoints(null);
             request.setCompetenciesV6(null);
 
-            ApiResponse response = service.onboardContent(request);
+            ApiResponse response = onboard(request);
 
             assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
             assertEquals(Constants.MANDATORY_FIELDS_MISSING + "courseType, competencies_v6",
@@ -271,8 +351,8 @@ class CiosContentServiceImplV2Test {
         free.setCourseType("free");
         free.setRequiredKarmaPoints(null);
 
-        ApiResponse paidResponse = service.onboardContent(paid);
-        ApiResponse freeResponse = service.onboardContent(free);
+        ApiResponse paidResponse = onboard(paid);
+        ApiResponse freeResponse = onboard(free);
 
         assertEquals(HttpStatus.BAD_REQUEST, paidResponse.getResponseCode());
         assertEquals(Constants.MANDATORY_FIELDS_MISSING + "requiredKarmaPoints", paidResponse.getParams().getErrMsg());
@@ -291,7 +371,7 @@ class CiosContentServiceImplV2Test {
                  "requiredKarmaPoints":5,"competencies_v6":[{"competencyAreaName":"Functional"}]}}
                 """));
 
-        ApiResponse response = service.onboardContent(request);
+        ApiResponse response = onboard(request);
 
         assertEquals(HttpStatus.OK, response.getResponseCode());
     }
@@ -304,7 +384,7 @@ class CiosContentServiceImplV2Test {
         request.setBadgeDetailsV1(mapper.readTree("{\"badge\":true}"));
         request.setDifficultyLevel("Beginner");
 
-        service.onboardContent(request);
+        onboard(request);
 
         JsonNode content = savedAsDraft().path("content");
         assertEquals(5, content.path("competencies_v5").get(0).path("id").asInt());
@@ -319,7 +399,7 @@ class CiosContentServiceImplV2Test {
         OnboardContentV2Request request = request("draft");
         request.setContentData(mapper.readTree("{\"content\":{\"providerCustomClaim\":{\"course_id\":\"c1\"}}}"));
 
-        ApiResponse response = service.onboardContent(request);
+        ApiResponse response = onboard(request);
 
         assertEquals(HttpStatus.OK, response.getResponseCode());
         JsonNode content = savedAsDraft().path("content");
@@ -337,7 +417,7 @@ class CiosContentServiceImplV2Test {
         request.setContentPartner(mapper.readTree(
                 "{\"id\":\"" + PARTNER_ID + "\",\"partnerCode\":\"" + PARTNER_CODE + "\",\"providerTips\":[]}"));
 
-        ApiResponse response = service.onboardContent(request);
+        ApiResponse response = onboard(request);
 
         assertEquals(HttpStatus.OK, response.getResponseCode());
         verify(coursePublisher).publishAsLive(any(), any(JsonNode.class), any(Timestamp.class));
@@ -346,7 +426,7 @@ class CiosContentServiceImplV2Test {
 
     @Test
     void invalidStatus_isRejectedBeforeAnythingIsRead() throws Exception {
-        ApiResponse response = service.onboardContent(request("published"));
+        ApiResponse response = onboard(request("published"));
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
         assertEquals(Constants.STATUS_NOT_VALID, response.getParams().getErrMsg());
@@ -358,7 +438,7 @@ class CiosContentServiceImplV2Test {
         OnboardContentV2Request request = request("draft");
         request.setPartnerCode(" ");
 
-        ApiResponse response = service.onboardContent(request);
+        ApiResponse response = onboard(request);
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
         assertEquals(Constants.PARTNER_CODE_MISSING, response.getParams().getErrMsg());
@@ -371,8 +451,8 @@ class CiosContentServiceImplV2Test {
         OnboardContentV2Request array = request("draft");
         array.setContentData(mapper.readTree("[]"));
 
-        assertEquals(Constants.CONTENT_DATA_INVALID, service.onboardContent(missing).getParams().getErrMsg());
-        assertEquals(HttpStatus.BAD_REQUEST, service.onboardContent(array).getResponseCode());
+        assertEquals(Constants.CONTENT_DATA_INVALID, onboard(missing).getParams().getErrMsg());
+        assertEquals(HttpStatus.BAD_REQUEST, onboard(array).getResponseCode());
     }
 
     @Test
@@ -381,7 +461,7 @@ class CiosContentServiceImplV2Test {
         notFound.setResponseCode(HttpStatus.BAD_REQUEST);
         when(contentPartnerService.getContentDetailsByPartnerCode(PARTNER_CODE)).thenReturn(notFound);
 
-        ApiResponse response = service.onboardContent(request("draft"));
+        ApiResponse response = onboard(request("draft"));
 
         assertEquals(HttpStatus.NOT_FOUND, response.getResponseCode());
         assertEquals(Constants.PARTNER_NOT_FOUND + PARTNER_CODE, response.getParams().getErrMsg());
@@ -392,7 +472,7 @@ class CiosContentServiceImplV2Test {
     void partnerReadThatFails_isAServerError() throws Exception {
         when(contentPartnerService.getContentDetailsByPartnerCode(PARTNER_CODE)).thenReturn(null);
 
-        ApiResponse response = service.onboardContent(request("draft"));
+        ApiResponse response = onboard(request("draft"));
 
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getResponseCode());
     }
@@ -403,7 +483,7 @@ class CiosContentServiceImplV2Test {
         OnboardContentV2Request request = request("draft");
         request.setContentData(mapper.readTree("{\"other\":{\"name\":\"x\"}}"));
 
-        ApiResponse response = service.onboardContent(request);
+        ApiResponse response = onboard(request);
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
         assertEquals(Constants.NO_CONTENT_OBJECT, response.getParams().getErrMsg());
@@ -416,7 +496,7 @@ class CiosContentServiceImplV2Test {
         OnboardContentV2Request request = request("draft");
         JsonNode before = request.getContentData().deepCopy();
 
-        service.onboardContent(request);
+        onboard(request);
 
         assertEquals(before, request.getContentData());
     }
@@ -426,7 +506,7 @@ class CiosContentServiceImplV2Test {
         partnerExists();
         doThrow(new IllegalStateException("cios is down")).when(coursePublisher).saveAsDraft(any(), any());
 
-        ApiResponse response = service.onboardContent(request("draft"));
+        ApiResponse response = onboard(request("draft"));
 
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getResponseCode());
         assertEquals(Constants.ONBOARD_FAILED + ": cios is down", response.getParams().getErrMsg());

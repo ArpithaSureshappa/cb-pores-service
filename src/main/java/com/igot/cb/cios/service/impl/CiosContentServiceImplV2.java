@@ -23,8 +23,11 @@ import org.springframework.stereotype.Service;
 
 import java.sql.Timestamp;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * Version 2 of the content onboarding, independent of the v1 service. It receives content already mapped to iGOT
@@ -44,41 +47,72 @@ public class CiosContentServiceImplV2 implements CiosContentServiceV2 {
     private final ObjectMapper objectMapper;
 
     @Override
-    public ApiResponse onboardContent(OnboardContentV2Request request) {
+    public ApiResponse onboardContent(List<OnboardContentV2Request> requests) {
         ApiResponse response = ProjectUtil.createDefaultResponse(Constants.ONBOARD_V2_API_ID);
-        log.info("CiosContentServiceImplV2::onboardContent: request for partner {}, status {}",
-                request.getPartnerCode(), request.getStatus());
+        Set<String> partnersWithSavedCourses = new LinkedHashSet<>();
         try {
-            validateRequest(request);
-            String status = statusInLowerCase(request.getStatus());
-            JsonNode partner = loadPartnerByCode(request.getPartnerCode());
-            log.debug("CiosContentServiceImplV2::onboardContent: partner {} loaded, id {}",
-                    request.getPartnerCode(), partner.path(Constants.ID).asText());
-            validateSentContentPartner(request, partner);
-            ObjectNode content = contentFromRequest(request);
-            applyFieldsSentByRequest(content, request);
-            ltiContentFieldsHelper.rejectMissingMandatoryFields(content);
-            List<String> defaultedFields = ltiContentFieldsHelper.addDefaultsForMissingFields(content, partner.path(Constants.DATA));
-            log.info("CiosContentServiceImplV2::onboardContent: externalId {} completed with defaults for {}",
-                    content.path(Constants.EXTERNAL_ID).asText(), defaultedFields);
-            Timestamp now = new Timestamp(System.currentTimeMillis());
-            ltiContentFieldsHelper.assignPlatformFields(content, request, partner, status, now);
-            saveAsDraftOrLive(content, partner, status, now);
-            countUpdater.updateCourseCounts(request.getPartnerCode());
-            response.setResult(buildSuccessResult(status));
-            log.info("CiosContentServiceImplV2::onboardContent: externalId {} saved as {} with contentId {}",
-                    content.path(Constants.EXTERNAL_ID).asText(), status, content.path(Constants.CONTENT_ID).asText());
+            validateRequestList(requests);
+            int publishedCount = 0;
+            for (int position = 0; position < requests.size(); position++) {
+                log.info("CiosContentServiceImplV2::onboardContent: course {} of {}", position + 1, requests.size());
+                if (onboardCourse(requests.get(position), partnersWithSavedCourses)) {
+                    publishedCount++;
+                }
+            }
+            response.setResult(buildSuccessResult(publishedCount, requests.size()));
         } catch (CustomException e) {
-            log.warn("CiosContentServiceImplV2::onboardContent: partner {} rejected: {}",
-                    request.getPartnerCode(), e.getMessage());
+            log.warn("CiosContentServiceImplV2::onboardContent: rejected: {}", e.getMessage());
             ProjectUtil.errorResponse(response, e.getMessage(),
                     e.getHttpStatusCode() != null ? e.getHttpStatusCode() : HttpStatus.BAD_REQUEST);
         } catch (RuntimeException e) {
             log.error("CiosContentServiceImplV2::onboardContent: failed", e);
             ProjectUtil.errorResponse(response, Constants.ONBOARD_FAILED + ": " + e.getMessage(),
                     HttpStatus.INTERNAL_SERVER_ERROR);
+        } finally {
+            partnersWithSavedCourses.forEach(countUpdater::updateCourseCounts);
         }
         return response;
+    }
+
+    private void validateRequestList(List<OnboardContentV2Request> requests) {
+        if (requests == null || requests.isEmpty()) {
+            throw badRequestException(Constants.ONBOARD_NO_COURSES);
+        }
+        if (requests.stream().anyMatch(Objects::isNull)) {
+            throw badRequestException(Constants.ONBOARD_EMPTY_COURSE);
+        }
+    }
+
+    /**
+     * Onboards one course: any problem with the request throws, and a live course that may not be published is skipped.
+     *
+     * @param partnersWithSavedCourses collects the partners whose course counts have to be refreshed afterwards
+     * @return true when the course was published, false when it was saved as a draft or skipped
+     */
+    private boolean onboardCourse(OnboardContentV2Request request, Set<String> partnersWithSavedCourses) {
+        log.info("CiosContentServiceImplV2::onboardCourse: request for partner {}, status {}",
+                request.getPartnerCode(), request.getStatus());
+        validateRequest(request);
+        String status = statusInLowerCase(request.getStatus());
+        JsonNode partner = loadPartnerByCode(request.getPartnerCode());
+        log.debug("CiosContentServiceImplV2::onboardCourse: partner {} loaded, id {}",
+                request.getPartnerCode(), partner.path(Constants.ID).asText());
+        validateSentContentPartner(request, partner);
+        ObjectNode content = contentFromRequest(request);
+        applyFieldsSentByRequest(content, request);
+        ltiContentFieldsHelper.rejectMissingMandatoryFields(content);
+        List<String> defaultedFields = ltiContentFieldsHelper.addDefaultsForMissingFields(content, partner.path(Constants.DATA));
+        log.info("CiosContentServiceImplV2::onboardCourse: externalId {} completed with defaults for {}",
+                content.path(Constants.EXTERNAL_ID).asText(), defaultedFields);
+        Timestamp now = new Timestamp(System.currentTimeMillis());
+        ltiContentFieldsHelper.assignPlatformFields(content, request, partner, status, now);
+        if (!saveAsDraftOrLive(content, partner, status, now)) {
+            return false;
+        }
+        partnersWithSavedCourses.add(request.getPartnerCode());
+        log.info("CiosContentServiceImplV2::onboardCourse: externalId {} saved as {} with contentId {}",
+                content.path(Constants.EXTERNAL_ID).asText(), status, content.path(Constants.CONTENT_ID).asText());
+        return isLive(status);
     }
 
     private void validateRequest(OnboardContentV2Request request) {
@@ -176,15 +210,25 @@ public class CiosContentServiceImplV2 implements CiosContentServiceV2 {
     }
 
     /**
-     * Saves the course as a draft, or publishes it, according to the status the client asked for.
+     * Saves the course as a draft, or publishes it, according to the status the client asked for. Like v1, a course
+     * that may not be published is skipped, and the reason is logged.
+     *
+     * @return false when the course was skipped, true when it was saved
      */
-    private void saveAsDraftOrLive(ObjectNode content, JsonNode partner, String status, Timestamp now) {
+    private boolean saveAsDraftOrLive(ObjectNode content, JsonNode partner, String status, Timestamp now) {
         ObjectNode courseData = objectMapper.createObjectNode();
         courseData.set(Constants.CONTENT, content);
-        if (isLive(status)) {
-            coursePublisher.publishAsLive(courseData, partner.path(Constants.DATA), now);
-        } else {
+        if (!isLive(status)) {
             coursePublisher.saveAsDraft(courseData, now);
+            return true;
+        }
+        try {
+            coursePublisher.publishAsLive(courseData, partner.path(Constants.DATA), now);
+            return true;
+        } catch (CustomException e) {
+            log.warn("CiosContentServiceImplV2::saveAsDraftOrLive: externalId {} was not published: {}",
+                    content.path(Constants.EXTERNAL_ID).asText(), e.getMessage());
+            return false;
         }
     }
 
@@ -192,11 +236,10 @@ public class CiosContentServiceImplV2 implements CiosContentServiceV2 {
      * The same result the v1 onboard API returns: one message with the number of published courses out of the courses
      * sent. A draft is not counted as published.
      */
-    private Map<String, Object> buildSuccessResult(String status) {
-        int publishedCount = isLive(status) ? 1 : 0;
+    private Map<String, Object> buildSuccessResult(int publishedCount, int totalCount) {
         Map<String, Object> result = new HashMap<>();
         result.put(Constants.ONBOARD_RESULT_MESSAGE_KEY,
-                String.format(Constants.COURSES_PUBLISHED_MESSAGE, publishedCount, 1));
+                String.format(Constants.COURSES_PUBLISHED_MESSAGE, publishedCount, totalCount));
         return result;
     }
 

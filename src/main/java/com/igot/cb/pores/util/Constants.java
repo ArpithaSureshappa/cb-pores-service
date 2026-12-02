@@ -588,6 +588,8 @@ public class Constants {
     public static final String GENERATED_UUID_SOURCE = "uuid";
     /** Key of the message in the onboard response result; the v1 onboard API uses the same one. */
     public static final String ONBOARD_RESULT_MESSAGE_KEY = "ApiResponse";
+    public static final String ONBOARD_NO_COURSES = "At least one course is required in the request";
+    public static final String ONBOARD_EMPTY_COURSE = "A course in the request is empty";
 
     private Constants() {
     }

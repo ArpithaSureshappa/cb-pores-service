@@ -10,6 +10,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 @RestController
 @RequestMapping("/cios/v2")
 @RequiredArgsConstructor
@@ -17,9 +19,9 @@ public class CiosControllerV2 {
 
     private final CiosContentServiceV2 ciosContentServiceV2;
 
-    @PostMapping("/LTI/onboardContent")
-    public ResponseEntity<ApiResponse> onboardContent(@RequestBody OnboardContentV2Request request) {
-        ApiResponse response = ciosContentServiceV2.onboardContent(request);
+    @PostMapping("/onboardContent")
+    public ResponseEntity<ApiResponse> onboardContent(@RequestBody List<OnboardContentV2Request> requests) {
+        ApiResponse response = ciosContentServiceV2.onboardContent(requests);
         return new ResponseEntity<>(response, response.getResponseCode());
     }
 }
