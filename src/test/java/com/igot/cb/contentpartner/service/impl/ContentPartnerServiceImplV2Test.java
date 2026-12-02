@@ -60,6 +60,8 @@ class ContentPartnerServiceImplV2Test {
     private SecureRandom secureRandom;
     @Mock
     private UserGroupLicenceRebalancer userGroupLicenceRebalancer;
+    @Mock
+    private LicenceAlertThresholdSync licenceAlertThresholdSync;
 
     private final ObjectMapper mapper = new ObjectMapper();
     private ContentPartnerServiceImplV2 service;
@@ -67,7 +69,8 @@ class ContentPartnerServiceImplV2Test {
     @BeforeEach
     void setUp() {
         service = new ContentPartnerServiceImplV2(payloadValidation, entityRepository, mapper, esUtilService,
-                cacheService, redisTemplate, cbServerProperties, secureRandom, userGroupLicenceRebalancer);
+                cacheService, redisTemplate, cbServerProperties, secureRandom, userGroupLicenceRebalancer,
+                licenceAlertThresholdSync);
         lenient().when(cbServerProperties.getContentPartnerV2ValidationSchemaPath()).thenReturn(V2_SCHEMA);
         lenient().when(cbServerProperties.getContentPartnerV2CreateValidationSchemaPath()).thenReturn(V2_CREATE_SCHEMA);
         lenient().when(cbServerProperties.getElasticContentJsonPath()).thenReturn(ES_PATH);
@@ -462,7 +465,8 @@ class ContentPartnerServiceImplV2Test {
 
     private ContentPartnerServiceImplV2 serviceWithRealSchemaValidation() {
         return new ContentPartnerServiceImplV2(new PayloadValidation(), entityRepository, mapper, esUtilService,
-                cacheService, redisTemplate, cbServerProperties, secureRandom, userGroupLicenceRebalancer);
+                cacheService, redisTemplate, cbServerProperties, secureRandom, userGroupLicenceRebalancer,
+                licenceAlertThresholdSync);
     }
 
     private ObjectNode realSchemaRequest(String name) {
@@ -1519,6 +1523,7 @@ class ContentPartnerServiceImplV2Test {
 
         assertEquals(HttpStatus.OK, response.getResponseCode());
         verify(userGroupLicenceRebalancer).rebalanceIfNeeded("id-123", stored, data);
+        verify(licenceAlertThresholdSync).syncIfLimitChanged("id-123", stored, data);
         assertTrue(captureSaved().getData().path(Constants.PROVIDER_PREFERENCE).asBoolean());
     }
 
@@ -1533,6 +1538,7 @@ class ContentPartnerServiceImplV2Test {
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getResponseCode());
         assertEquals(Constants.USER_GROUP_LICENCE_REBALANCE_FAILED, response.getParams().getErrMsg());
         verify(entityRepository, never()).save(any(ContentPartnerEntity.class));
+        verifyNoInteractions(licenceAlertThresholdSync);
     }
 
     @Test

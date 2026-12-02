@@ -243,6 +243,9 @@ public class CbServerProperties {
     @Value("${lti.content.onboard.mandatory.fields.path}")
     private String ltiContentOnboardMandatoryFieldsPath;
 
+    @Value("${provider.licence.alert.sync.path}")
+    private String providerLicenceAlertSyncPath;
+
     public List<String> getOrgHierarchyCreateRequiredRoles() {
       return Arrays.asList(orgHierarchyCreateRoles.split(","));
     }

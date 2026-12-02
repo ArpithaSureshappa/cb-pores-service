@@ -79,6 +79,9 @@ class ContentPartnerServiceImplTest {
     @Mock
     private UserGroupLicenceRebalancer userGroupLicenceRebalancer;
 
+    @Mock
+    private LicenceAlertThresholdSync licenceAlertThresholdSync;
+
     private ObjectMapper realObjectMapper = new ObjectMapper();
 
     @BeforeEach
@@ -807,6 +810,7 @@ class ContentPartnerServiceImplTest {
         verify(entityRepository).save(any(ContentPartnerEntity.class));
         verify(esUtilService).updateDocument(eq(Constants.CONTENT_PROVIDER_INDEX_NAME), eq(Constants.INDEX_TYPE), eq("id-123"), anyMap(), anyString());
         verify(userGroupLicenceRebalancer).rebalanceIfNeeded("id-123", existingData, dataNode);
+        verify(licenceAlertThresholdSync).syncIfLimitChanged("id-123", existingData, dataNode);
     }
 
     @Test
@@ -836,6 +840,7 @@ class ContentPartnerServiceImplTest {
         assertEquals(Constants.FAILED, resp.getParams().getStatus());
         assertEquals(Constants.USER_GROUP_LICENCE_REBALANCE_FAILED, resp.getParams().getErrMsg());
         verify(entityRepository, never()).save(any());
+        verifyNoInteractions(licenceAlertThresholdSync);
     }
     @Test
     void testUpdateContentPartner_LicenceTypeChange_Rejected() {

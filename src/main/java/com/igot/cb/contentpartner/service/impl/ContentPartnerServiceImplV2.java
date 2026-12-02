@@ -49,6 +49,7 @@ public class ContentPartnerServiceImplV2 implements ContentPartnerServiceV2 {
     private final CbServerProperties cbServerProperties;
     private final SecureRandom secureRandom;
     private final UserGroupLicenceRebalancer userGroupLicenceRebalancer;
+    private final LicenceAlertThresholdSync licenceAlertThresholdSync;
 
     public ContentPartnerServiceImplV2(
             PayloadValidation payloadValidation,
@@ -59,7 +60,8 @@ public class ContentPartnerServiceImplV2 implements ContentPartnerServiceV2 {
             RedisTemplate<String, SearchResult> redisTemplate,
             CbServerProperties cbServerProperties,
             SecureRandom secureRandom,
-            UserGroupLicenceRebalancer userGroupLicenceRebalancer) {
+            UserGroupLicenceRebalancer userGroupLicenceRebalancer,
+            LicenceAlertThresholdSync licenceAlertThresholdSync) {
         this.payloadValidation = payloadValidation;
         this.entityRepository = entityRepository;
         this.objectMapper = objectMapper;
@@ -69,6 +71,7 @@ public class ContentPartnerServiceImplV2 implements ContentPartnerServiceV2 {
         this.cbServerProperties = cbServerProperties;
         this.secureRandom = secureRandom;
         this.userGroupLicenceRebalancer = userGroupLicenceRebalancer;
+        this.licenceAlertThresholdSync = licenceAlertThresholdSync;
     }
 
 
@@ -187,6 +190,7 @@ public class ContentPartnerServiceImplV2 implements ContentPartnerServiceV2 {
             ProjectUtil.errorResponse(response, Constants.USER_GROUP_LICENCE_REBALANCE_FAILED, HttpStatus.INTERNAL_SERVER_ERROR);
             return response;
         }
+        licenceAlertThresholdSync.syncIfLimitChanged(existingId, jsonEntity.getData(), data);
         return saveUpdatedPartner(response, partnerDetails, jsonEntity, existingId);
     }
 
