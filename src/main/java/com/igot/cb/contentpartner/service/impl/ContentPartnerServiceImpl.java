@@ -47,6 +47,7 @@ public class ContentPartnerServiceImpl implements ContentPartnerService {
     private final SecureRandom secureRandom;
     private final Producer kafkaProducer;
     private final UserGroupLicenceRebalancer userGroupLicenceRebalancer;
+    private final LicenceAlertThresholdSync licenceAlertThresholdSync;
 
     @Value("${search.result.redis.ttl}")
     private long searchResultRedisTtl;
@@ -61,7 +62,8 @@ public class ContentPartnerServiceImpl implements ContentPartnerService {
             CbServerProperties cbServerProperties,
             SecureRandom secureRandom,
             Producer kafkaProducer,
-            UserGroupLicenceRebalancer userGroupLicenceRebalancer) {
+            UserGroupLicenceRebalancer userGroupLicenceRebalancer,
+            LicenceAlertThresholdSync licenceAlertThresholdSync) {
         this.payloadValidation = payloadValidation;
         this.entityRepository = entityRepository;
         this.objectMapper = objectMapper;
@@ -72,6 +74,7 @@ public class ContentPartnerServiceImpl implements ContentPartnerService {
         this.secureRandom = secureRandom;
         this.kafkaProducer = kafkaProducer;
         this.userGroupLicenceRebalancer = userGroupLicenceRebalancer;
+        this.licenceAlertThresholdSync = licenceAlertThresholdSync;
     }
 
     @Override
@@ -124,6 +127,7 @@ public class ContentPartnerServiceImpl implements ContentPartnerService {
                 response.setResponseCode(HttpStatus.INTERNAL_SERVER_ERROR);
                 return response;
             }
+            licenceAlertThresholdSync.syncIfLimitChanged(existingId, jsonEntity.getData(), data);
             String partnerCode = jsonEntity.getData().path(Constants.PARTNERCODE).asText();
             createContentPartnerEntity(jsonEntity, partnerDetails);
             ContentPartnerEntity updateJsonEntity = entityRepository.save(jsonEntity);
