@@ -62,6 +62,8 @@ class ContentPartnerServiceImplV2Test {
     private UserGroupLicenceRebalancer userGroupLicenceRebalancer;
     @Mock
     private LicenceAlertThresholdSync licenceAlertThresholdSync;
+    @Mock
+    private LtiKeycloakClientSync ltiKeycloakClientSync;
 
     private final ObjectMapper mapper = new ObjectMapper();
     private ContentPartnerServiceImplV2 service;
@@ -70,7 +72,7 @@ class ContentPartnerServiceImplV2Test {
     void setUp() {
         service = new ContentPartnerServiceImplV2(payloadValidation, entityRepository, mapper, esUtilService,
                 cacheService, redisTemplate, cbServerProperties, secureRandom, userGroupLicenceRebalancer,
-                licenceAlertThresholdSync);
+                licenceAlertThresholdSync, ltiKeycloakClientSync);
         lenient().when(cbServerProperties.getContentPartnerV2ValidationSchemaPath()).thenReturn(V2_SCHEMA);
         lenient().when(cbServerProperties.getContentPartnerV2CreateValidationSchemaPath()).thenReturn(V2_CREATE_SCHEMA);
         lenient().when(cbServerProperties.getElasticContentJsonPath()).thenReturn(ES_PATH);
@@ -85,6 +87,7 @@ class ContentPartnerServiceImplV2Test {
         lenient().when(entityRepository.findByContentPartnerName(anyString())).thenReturn(Optional.empty());
         lenient().when(entityRepository.save(any(ContentPartnerEntity.class))).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(userGroupLicenceRebalancer.rebalanceIfNeeded(anyString(), any(), any())).thenReturn(true);
+        lenient().when(ltiKeycloakClientSync.upsertIfLtiConfigChanged(anyString(), any(), any())).thenReturn(true);
     }
 
     // ---------- helpers ----------
@@ -461,12 +464,40 @@ class ContentPartnerServiceImplV2Test {
         verify(cbServerProperties, never()).getLtiToolIssuer();
     }
 
+    @Test
+    void update_nonLtiRequestStillCallsKeycloakSyncWhichNoOps() {
+        // Protocol gating lives inside LtiKeycloakClientSync itself (see LtiKeycloakClientSyncTest), matching the
+        // unconditional-call convention of userGroupLicenceRebalancer/licenceAlertThresholdSync - this just confirms
+        // the wiring reaches it either way.
+        ObjectNode data = createRequest("Partner");
+        data.put(Constants.PROTOCOL, "SAML");
+
+        ApiResponse response = update(storedPartner(storedLegacyData()), data);
+
+        assertEquals(HttpStatus.OK, response.getResponseCode());
+        verify(ltiKeycloakClientSync).upsertIfLtiConfigChanged(anyString(), any(), any());
+    }
+
+    @Test
+    void update_keycloakSyncFailureBlocksUpdate() {
+        ObjectNode data = createRequest("Partner");
+        data.put(Constants.PROTOCOL, "LTI");
+        data.set(Constants.LTI_CONFIGURATION, ltiConfig());
+        when(ltiKeycloakClientSync.upsertIfLtiConfigChanged(anyString(), any(), any())).thenReturn(false);
+
+        ApiResponse response = update(storedPartner(storedLtiData()), data);
+
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getResponseCode());
+        assertEquals(Constants.LTI_KEYCLOAK_CLIENT_SYNC_FAILED, response.getParams().getErrMsg());
+        verify(entityRepository, never()).save(any());
+    }
+
     // ---------- end to end with the real V2 schema ----------
 
     private ContentPartnerServiceImplV2 serviceWithRealSchemaValidation() {
         return new ContentPartnerServiceImplV2(new PayloadValidation(), entityRepository, mapper, esUtilService,
                 cacheService, redisTemplate, cbServerProperties, secureRandom, userGroupLicenceRebalancer,
-                licenceAlertThresholdSync);
+                licenceAlertThresholdSync, ltiKeycloakClientSync);
     }
 
     private ObjectNode realSchemaRequest(String name) {

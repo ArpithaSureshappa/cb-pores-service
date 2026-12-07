@@ -50,6 +50,7 @@ public class ContentPartnerServiceImplV2 implements ContentPartnerServiceV2 {
     private final SecureRandom secureRandom;
     private final UserGroupLicenceRebalancer userGroupLicenceRebalancer;
     private final LicenceAlertThresholdSync licenceAlertThresholdSync;
+    private final LtiKeycloakClientSync ltiKeycloakClientSync;
 
     public ContentPartnerServiceImplV2(
             PayloadValidation payloadValidation,
@@ -61,7 +62,8 @@ public class ContentPartnerServiceImplV2 implements ContentPartnerServiceV2 {
             CbServerProperties cbServerProperties,
             SecureRandom secureRandom,
             UserGroupLicenceRebalancer userGroupLicenceRebalancer,
-            LicenceAlertThresholdSync licenceAlertThresholdSync) {
+            LicenceAlertThresholdSync licenceAlertThresholdSync,
+            LtiKeycloakClientSync ltiKeycloakClientSync) {
         this.payloadValidation = payloadValidation;
         this.entityRepository = entityRepository;
         this.objectMapper = objectMapper;
@@ -72,6 +74,7 @@ public class ContentPartnerServiceImplV2 implements ContentPartnerServiceV2 {
         this.secureRandom = secureRandom;
         this.userGroupLicenceRebalancer = userGroupLicenceRebalancer;
         this.licenceAlertThresholdSync = licenceAlertThresholdSync;
+        this.ltiKeycloakClientSync = ltiKeycloakClientSync;
     }
 
 
@@ -191,6 +194,10 @@ public class ContentPartnerServiceImplV2 implements ContentPartnerServiceV2 {
             return response;
         }
         licenceAlertThresholdSync.syncIfLimitChanged(existingId, jsonEntity.getData(), data);
+        if (!ltiKeycloakClientSync.upsertIfLtiConfigChanged(existingId, jsonEntity.getData(), data)) {
+            ProjectUtil.errorResponse(response, Constants.LTI_KEYCLOAK_CLIENT_SYNC_FAILED, HttpStatus.INTERNAL_SERVER_ERROR);
+            return response;
+        }
         return saveUpdatedPartner(response, partnerDetails, jsonEntity, existingId);
     }
 

@@ -546,8 +546,13 @@ public class Constants {
     public static final String LTI_VERSION = "ltiVersion";
     public static final String LTI_TOOL_ISSUER = "toolIssuer";
     public static final String LTI_DEPLOYMENT_ID = "deploymentId";
+    public static final String LTI_CLIENT_ID = "clientId";
+    public static final String LTI_DEEP_LINKING_URL = "deepLinkingUrl";
+    public static final String LTI_REDIRECT_LAUNCH_URL = "redirectLaunchUrl";
+    public static final String LTI_TOOL_PUBLIC_JWKS_URL = "toolPublicJwksUrl";
     public static final String PROVIDER_PREFERENCE = "providerPreference";
     public static final String USER_GROUP_LICENCE_REBALANCE_FAILED = "Failed to rebalance user group licences; provider not updated";
+    public static final String LTI_KEYCLOAK_CLIENT_SYNC_FAILED = "Failed to sync LTI Keycloak client; provider not updated";
 
     // Onboard content V2 API
     public static final String ONBOARD_V2_API_ID = "api.cios.v2.onboard";

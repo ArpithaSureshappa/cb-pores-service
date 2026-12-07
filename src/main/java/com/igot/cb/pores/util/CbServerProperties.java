@@ -201,6 +201,9 @@ public class CbServerProperties {
     @Value("${cios.content.service.search.api}")
     private String ciosContentServiceSearchApiUrl;
 
+    @Value("${cios.content.service.lti.upsert.api}")
+    private String ciosLtiUpsertApiPath;
+
     @Value("${org.update.endpoint}")
     private String orgUpdateEndpoint;
 
